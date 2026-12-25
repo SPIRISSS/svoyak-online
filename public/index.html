@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>СВОЯК — онлайн</title><style>
+*{box-sizing:border-box}body{margin:0;background:#101426;color:#f6f3ff;font:16px Arial,sans-serif}
+header{padding:18px 4%;background:#191d36;display:flex;justify-content:space-between;align-items:center}
+h1{margin:0;color:#d6a7ff}main{max-width:1100px;margin:24px auto;padding:0 16px}
+.panel{background:#1b2140;border:1px solid #41496d;border-radius:16px;padding:18px;margin:14px 0}
+input,textarea,button{font:inherit;border-radius:9px;padding:11px;border:1px solid #626b92}
+input,textarea{background:#11172d;color:white;width:100%;margin:5px 0 12px}
+button{background:#8b4bd6;color:white;border:0;cursor:pointer;margin:4px}button:disabled{opacity:.4}
+.hidden{display:none}.grid{display:grid;grid-template-columns:repeat(5,1fr);gap:7px}
+.cell{min-height:75px;background:#343c72;font-size:20px;font-weight:bold}.cat{background:#292f56;font-size:14px}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1}
+.big{font-size:28px;text-align:center;padding:28px}.muted{color:#bbc1dc}.player{padding:9px;background:#2a3155;border-radius:8px;margin:5px}
+@media(max-width:600px){.grid{gap:3px}.cell{min-height:55px;font-size:15px;padding:5px}.cat{font-size:11px}}
+</style></head><body>
+<header><h1>СВОЯК</h1><span id="roomTag">Онлайн-викторина</span></header>
+<main>
+<section id="start" class="panel">
+<h2>Начать игру</h2>
+<div class="row"><button onclick="createRoom()">Создать комнату ведущего</button><button onclick="showJoin()">Войти как игрок</button></div>
+<div id="joinBox" class="hidden"><label>Код комнаты</label><input id="joinCode" placeholder="Например, A1B2"><label>Твоё имя</label><input id="playerName" placeholder="Имя игрока"><button onclick="joinPlayer()">Подключиться</button></div>
+</section>
+<section id="host" class="panel hidden">
+<h2>Панель ведущего</h2><p>Код комнаты: <b id="hostCode"></b> — сообщи его игрокам.</p>
+<p class="muted">Игроки подключаются со своих телефонов по коду. Нажатие первым получает право ответа.</p>
+<div id="hostPlayers"></div><div id="editor"></div><div id="hostControls"></div>
+</section>
+<section id="player" class="panel hidden">
+<h2>Экран игрока</h2><p>Комната: <b id="playerRoom"></b></p><div id="playerStatus" class="big">Ожидай вопрос</div>
+<button id="buzz" class="big" onclick="buzz()">ОТВЕЧАТЬ</button><div id="playerScores"></div>
+</section>
+<section id="tv" class="panel hidden">
+<h2>Экран игры</h2><div id="tvContent" class="big">Ожидание ведущего</div><div id="tvPlayers"></div>
+</section>
+</main>
+<script src="/socket.io/socket.io.js"></script><script>
+const socket=io();let roomCode="",role="",state=null,playerId="";
+const $=id=>document.getElementById(id);
+function show(id){["start","host","player","tv"].forEach(x=>$(x).classList.add("hidden"));$(id).classList.remove("hidden")}
+function createRoom(){socket.emit("host:create",{name:"Ведущий"},r=>{if(!r.ok)return alert("Не удалось создать комнату");roomCode=r.code;role="host";$("hostCode").textContent=roomCode;$("roomTag").textContent=roomCode;show("host");renderEditor();});}
+function showJoin(){$("joinBox").classList.remove("hidden")}
+function joinPlayer(){roomCode=$("joinCode").value.trim().toUpperCase();socket.emit("player:join",{code:roomCode,name:$("playerName").value},r=>{if(!r.ok)return alert(r.error);playerId=r.id;role="player";$("playerRoom").textContent=roomCode;show("player")})}
+function buzz(){socket.emit("player:buzz",{code:roomCode},r=>{if(!r.ok)$("playerStatus").textContent="Сейчас ответить нельзя"})}
+function renderEditor(){
+let html='<h3>Категории и вопросы</h3><p class="muted">Заполни названия категорий и тексты вопросов. Изменения сохраняются в комнате на время её работы.</p>';
+for(let r=0;r<3;r++){html+=`<h3>Раунд ${r+1}</h3>`;for(let c=0;c<5;c++){html+=`<label>Категория ${c+1}</label><input id="cat${r}_${c}" value="Категория ${c+1}">`;for(let q=0;q<5;q++){html+=`<label>Вопрос ${[100,200,300,400,500][q]*(r+1)} баллов</label><textarea id="q${r}_${c}_${q}" rows="2" placeholder="Текст вопроса"></textarea><input id="a${r}_${c}_${q}" placeholder="Правильный ответ">`}}}
+$("editor").innerHTML=html+'<button onclick="saveBoard()">Сохранить вопросы</button>';
+}
+function saveBoard(){let board=[];for(let r=0;r<3;r++){let cats=[];for(let c=0;c<5;c++){let questions=[];for(let q=0;q<5;q++)questions.push({value:[100,200,300,400,500][q]*(r+1),text:$(`q${r}_${c}_${q}`).value,answer:$(`a${r}_${c}_${q}`).value,questionMedia:"",answerMedia:""});cats.push({category:$(`cat${r}_${c}`).value,questions})}board.push(cats)}socket.emit("host:editBoard",{code:roomCode,board});alert("Вопросы отправлены в комнату")}
+function openQ(r,c,q){socket.emit("host:openQuestion",{code:roomCode,round:r,category:c,questionIndex:q})}
+function render(s){state=s;$("roomTag").textContent=s.code;
+if(role==="host"){
+$("hostPlayers").innerHTML="<h3>Игроки</h3>"+s.players.map(p=>`<div class="player">${p.name}: ${p.score} баллов</div>`).join("");
+let board='<h3>Игровое поле</h3>';for(let r=1;r<=3;r++){board+=`<h3>Раунд ${r}</h3><div class="grid">`;for(let c=0;c<5;c++){board+=`<button class="cell cat">${s.board[r-1][c].category}</button>`}for(let q=0;q<5;q++)for(let c=0;c<5;c++){let item=s.board[r-1][c].questions[q],used=s.used.includes(`${r}-${c}-${q}`);board+=`<button class="cell" ${used?"disabled":""} onclick="openQ(${r},${c},${q})">${item.value}</button>`}board+="</div>"}$("hostControls").innerHTML=board+`<div class="panel"><h2>${s.phase==="board"?"Выберите вопрос":s.question}</h2><p>Отвечает: ${s.players.find(p=>p.id===s.answerer)?.name||"никто"}</p><button onclick="socket.emit('host:showAnswer',{code:roomCode})">Показать ответ</button><button onclick="socket.emit('host:judge',{code:roomCode,correct:true})">Верно</button><button onclick="socket.emit('host:judge',{code:roomCode,correct:false})">Неверно</button><button onclick="socket.emit('host:backToBoard',{code:roomCode})">К игровому полю</button><p>Ответ: ${s.answer||"—"}</p></div>`;
+}
+if(role==="player"){$("playerStatus").textContent=s.phase==="question"?"Вопрос открыт!":s.answerer===playerId?"Ты отвечаешь!":s.phase==="answering"?"Отвечает другой игрок":"Ожидай вопрос";$("buzz").disabled=s.phase!=="question"||!!s.answerer||s.failed.includes(playerId);$("playerScores").innerHTML=s.players.map(p=>`<div class="player">${p.name}: ${p.score}</div>`).join("")}
+if(role==="tv"){$("tvContent").textContent=s.phase==="board"?"Выберите вопрос":s.phase==="showAnswer"?s.answer:s.question;$("tvPlayers").innerHTML=s.players.map(p=>`<div class="player">${p.name}: ${p.score}</div>`).join("")}
+}
+socket.on("state",s=>{if(!roomCode)roomCode=s.code;if(s.code===roomCode)render(s)});
+const params=new URLSearchParams(location.search);if(params.has("tv")){roomCode=params.get("tv").toUpperCase();role="tv";show("tv");socket.emit("tv:join",{code:roomCode},r=>{if(!r.ok)$("tvContent").textContent=r.error})}
+</script></body></html>
